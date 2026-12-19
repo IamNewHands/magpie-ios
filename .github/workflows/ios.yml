@@ -212,7 +212,8 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          ipa="dist/build/Magpie-unsigned.ipa"
+          ipa=$(find dist -name 'Magpie-unsigned.ipa' -type f | head -n 1)
+          test -n "$ipa"
           test -f "$ipa"
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "$ipa" --clobber -R "$GITHUB_REPOSITORY"
