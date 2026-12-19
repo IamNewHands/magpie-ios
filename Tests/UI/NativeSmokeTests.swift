@@ -19,11 +19,17 @@ final class NativeSmokeTests: XCTestCase {
     XCTAssertTrue(loading.waitForNonExistence(timeout: 20), file: file, line: line)
     XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 20), file: file, line: line)
     menu.tap()
-    if !ready.waitForExistence(timeout: 5), !app.buttons["本机 Magpie"].exists, menu.isHittable {
+    if !ready.waitForExistence(timeout: 5), !app.buttons["切换页面"].exists, menu.isHittable {
       capture(app, "Magpie-Menu-Not-Expanded")
       if !ready.exists, menu.isHittable { menu.tap() }
     }
     XCTAssertTrue(ready.waitForExistence(timeout: 12), file: file, line: line)
+  }
+
+  private func expandMenu(_ app: XCUIApplication, _ title: String, _ id: String) {
+    let item = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", id, title)).firstMatch
+    XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    item.tap()
   }
 
   private func assertPage(_ title: String, in app: XCUIApplication) {
@@ -144,6 +150,10 @@ final class NativeSmokeTests: XCTestCase {
     XCTAssertFalse(web.staticTexts["没有找到 Agent"].exists)
     XCTAssertFalse(web.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "安装其他 Agent")).firstMatch.exists)
     openPageMenu(app)
+    XCTAssertFalse(app.buttons["本机 Magpie"].exists)
+    XCTAssertFalse(app.buttons["magpie.web.back"].exists)
+    capture(app, "Magpie-Local-Compact-Menu")
+    expandMenu(app, "切换页面", "magpie.web.pages")
     XCTAssertTrue(app.buttons["供应商"].firstMatch.waitForExistence(timeout: 10))
     XCTAssertFalse(app.buttons["智能体"].exists)
     capture(app, "Magpie-Local-Providers-Menu")
@@ -160,7 +170,9 @@ final class NativeSmokeTests: XCTestCase {
     assertPage("网页设置", in: app)
     capture(app, "Magpie-Web-Settings")
     openPageMenu(app)
-    app.buttons["返回上一页"].firstMatch.tap()
+    let back: XCUIElement = app.buttons["magpie.web.back"].firstMatch
+    XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    back.tap()
     assertPage("路由", in: app)
     let groups = web.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ OR identifier == %@", "路由组", "rtToGroups")).firstMatch
     XCTAssertTrue(groups.waitForExistence(timeout: 15))
@@ -174,6 +186,7 @@ final class NativeSmokeTests: XCTestCase {
     let after: UUID = try loadedDocument("路由组", in: app, replacing: before)
     XCTAssertNotEqual(after, before, "刷新必须更换主文档标识")
     openPageMenu(app)
+    expandMenu(app, "切换页面", "magpie.web.pages")
     XCTAssertTrue(app.buttons["路由组"].firstMatch.waitForExistence(timeout: 10))
     capture(app, "Magpie-Groups-Menu-After-Reload")
     app.buttons["供应商"].firstMatch.tap()
@@ -185,8 +198,8 @@ final class NativeSmokeTests: XCTestCase {
     app.launchEnvironment["MAGPIE_UI_TEST"] = "1"
     app.launchEnvironment["MAGPIE_UI_APPEARANCE"] = appearance
     app.launch()
-    XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 60))
     XCTAssertTrue(app.buttons["magpie.web.refresh"].firstMatch.wait(for: \.isEnabled, toEqual: true, timeout: 90))
+    XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 60))
     assertPage("供应商", in: app)
     return app
   }
@@ -206,46 +219,47 @@ final class NativeSmokeTests: XCTestCase {
     let web = app.webViews.firstMatch
     let first = web.staticTexts["列表供应商 1"].firstMatch
     let last = web.staticTexts["列表供应商 48"].firstMatch
-    let add = web.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "addProvider", "＋ 添加供应商")).firstMatch
-    let custom = web.buttons["自定义供应商"].firstMatch
-    let tab = app.tabBars.firstMatch.buttons["Magpie"]
-    XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 20))
+    let add: XCUIElement = web.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@ OR label == %@", "addProvider", "添加供应商", "＋ 添加供应商")).firstMatch
+    let custom: XCUIElement = web.buttons["自定义供应商"].firstMatch
+    let tab: XCUIElement = app.tabBars.firstMatch.buttons["Magpie"]
+    capture(app, "Magpie-Providers-Start")
+    XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 45))
     XCTAssertTrue(tab.isHittable)
-    XCTAssertFalse(add.exists && add.isHittable)
-    let start = web.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
-    let end = web.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+    XCTAssertTrue(add.wait(for: \.isHittable, toEqual: true, timeout: 15))
+    XCTAssertLessThanOrEqual(add.frame.maxY, first.frame.minY)
+    XCTAssertLessThanOrEqual(add.frame.maxY, tab.frame.minY)
+    let origin: XCUICoordinate = app.coordinate(withNormalizedOffset: .zero)
+    let visible: CGRect = web.frame.intersection(app.frame)
+    let start: XCUICoordinate = origin.withOffset(CGVector(dx: visible.midX, dy: visible.minY + visible.height * 0.68))
+    let end: XCUICoordinate = origin.withOffset(CGVector(dx: visible.midX, dy: visible.minY + visible.height * 0.28))
     func advance() {
-      start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+      start.press(forDuration: 0.02, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.35)
     }
-    for _ in 0..<3 {
-      advance()
-      if !first.exists || !first.isHittable { break }
-    }
+    advance()
+    if first.exists && first.isHittable { web.swipeUp(velocity: .slow) }
     XCTAssertFalse(first.exists && first.isHittable)
     XCTAssertFalse(last.exists && last.isHittable)
     XCTAssertFalse(add.exists && add.isHittable, "添加供应商不应悬浮在列表中间")
     capture(app, "Magpie-Providers-Mid-List")
-    for _ in 0..<16 {
-      if last.exists && last.isHittable && custom.exists && custom.isHittable { break }
-      advance()
+    for _ in 0..<22 {
+      if last.exists && last.isHittable && last.frame.maxY <= tab.frame.minY { break }
+      if last.exists && last.isHittable { advance() }
+      else { web.swipeUp() }
     }
     XCTAssertTrue(last.isHittable)
-    XCTAssertTrue(custom.isHittable)
-    XCTAssertTrue(add.wait(for: \.isHittable, toEqual: true, timeout: 5))
-    XCTAssertLessThanOrEqual(last.frame.maxY, add.frame.minY)
-    XCTAssertLessThanOrEqual(add.frame.maxY, custom.frame.minY)
-    XCTAssertLessThanOrEqual(add.frame.maxY, tab.frame.minY)
+    XCTAssertLessThanOrEqual(last.frame.maxY, tab.frame.minY)
+    XCTAssertFalse(add.exists && add.isHittable)
     capture(app, "Magpie-Providers-List-End")
-    let rowY = last.frame.midY
-    let buttonY = add.frame.midY
-    let origin = web.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-    let target = origin.withOffset(CGVector(dx: 0, dy: buttonY > web.frame.midY ? -72 : 72))
-    origin.press(forDuration: 0.1, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.2)
-    XCTAssertTrue(last.isHittable)
+    for _ in 0..<12 {
+      web.swipeDown()
+      if add.exists && add.isHittable { break }
+    }
     XCTAssertTrue(add.isHittable)
-    let displacement = last.frame.midY - rowY
-    XCTAssertGreaterThan(abs(displacement), 20)
-    XCTAssertEqual(add.frame.midY - buttonY, displacement, accuracy: 2)
+    add.tap()
+    XCTAssertTrue(custom.wait(for: \.isHittable, toEqual: true, timeout: 20))
+    XCTAssertFalse(first.exists && first.isHittable)
+    XCTAssertLessThanOrEqual(custom.frame.maxY, tab.frame.minY)
+    capture(app, "Magpie-Providers-Add-Sheet")
   }
 
   func testProvidersViewportFullscreenAndTabRecovery() {
@@ -262,7 +276,7 @@ final class NativeSmokeTests: XCTestCase {
     let originalHeight = web.frame.height
     capture(app, "Magpie-Providers-Tab-Spacing")
     let menu: XCUIElement = app.buttons["magpie.web.instanceMenu"].firstMatch
-    let menuItem: XCUIElement = app.buttons["本机 Magpie"].firstMatch
+    let menuItem: XCUIElement = app.buttons["切换页面"].firstMatch
     for _ in 0..<2 {
       XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 10))
       menu.tap()
@@ -393,7 +407,12 @@ final class NativeSmokeTests: XCTestCase {
     XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 15))
     let query: String = "7"
     search.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 15))
     search.typeText(query)
+    let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", query), object: search)
+    let result: XCTWaiter.Result = XCTWaiter.wait(for: [typed], timeout: 12)
+    if result != .completed { capture(app, "Magpie-Search-Input-Missing") }
+    XCTAssertEqual(result, .completed)
     XCTAssertEqual(search.value as? String, query)
     if app.keyboards.firstMatch.exists {
       let submit: XCUIElement = app.keyboards.buttons.matching(NSPredicate(format: "label IN %@", ["搜索", "Search", "return", "换行", "完成"])).firstMatch
@@ -539,6 +558,8 @@ final class NativeSmokeTests: XCTestCase {
     screenshot.lifetime = .keepAlways
     add(screenshot)
     openPageMenu(app)
+    expandMenu(app, "更多操作", "magpie.web.more")
+    capture(app, "Magpie-Menu-More")
     let browser: XCUIElement = app.buttons["magpie.web.browser"].firstMatch
     if browser.waitForExistence(timeout: 2) { browser.tap() } else { app.buttons["内置浏览器"].tap() }
     let address: XCUIElement = app.textFields["magpie.browser.address"]
@@ -642,6 +663,7 @@ final class NativeSmokeTests: XCTestCase {
     XCTAssertTrue(reload.wait(for: \.isEnabled, toEqual: true, timeout: 90))
     XCTAssertTrue(web.waitForExistence(timeout: 60))
     openPageMenu(app)
+    expandMenu(app, "切换页面", "magpie.web.pages")
     let library: XCUIElement = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "magpie.web.library", "资源库")).firstMatch
     XCTAssertTrue(library.waitForExistence(timeout: 10))
     library.tap()
@@ -655,8 +677,21 @@ final class NativeSmokeTests: XCTestCase {
       XCTAssertTrue(item.waitForExistence(timeout: 10), "缺少资源库分区：\(section)")
     }
     capture(app, "Magpie-Mobile-Library-15-Sections")
-    web.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "环境变量")).firstMatch.tap()
-    XCTAssertTrue(web.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "仅可复制或导出变量名")).firstMatch.waitForExistence(timeout: 15))
+    let environment: XCUIElement = web.menuItems.matching(NSPredicate(format: "label BEGINSWITH %@", "环境变量")).firstMatch
+    let notice: XCUIElement = web.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "仅可复制或导出变量名")).firstMatch
+    XCTAssertTrue(environment.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    for attempt: Int in 0..<3 {
+      if notice.exists || !environment.exists { break }
+      if attempt == 0 {
+        environment.tap()
+      } else {
+        let box: CGRect = environment.frame.intersection(app.frame)
+        XCTAssertFalse(box.isEmpty)
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: box.midX, dy: box.midY)).tap()
+      }
+      if environment.waitForNonExistence(timeout: 3) { break }
+    }
+    XCTAssertTrue(notice.waitForExistence(timeout: 15))
     capture(app, "Magpie-Mobile-Library-Environment")
   }
 }

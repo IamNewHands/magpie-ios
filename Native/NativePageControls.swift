@@ -62,24 +62,54 @@ struct NativePluginPage: Decodable, Hashable, Identifiable {
 @MainActor
 final class NativePageControls: ObservableObject {
   weak var session: NativePageSession?
+  @Published var canGoBack: Bool = false
   @Published private(set) var pluginPages: [NativePluginPage] = []
+
+  enum CatalogStatus { case ready, incomplete, unavailable }
+  @Published private(set) var catalogStatus: CatalogStatus = .ready
+  private struct Catalog: Decodable {
+    let items: [NativePluginPage]
+    let incomplete: Bool
+  }
+
+  func receiveCatalog(_ value: String) {
+    guard value.utf8.count <= 2_097_152,
+          let result = try? JSONDecoder().decode(Catalog.self, from: Data(value.utf8)) else {
+      if catalogStatus != .unavailable {
+        catalogStatus = .unavailable
+        session?.usageBridge.invalidate()
+      }
+      return
+    }
+    let checked: [NativePluginPage] = Self.validated(result.items)
+    if let activePlugin, !checked.contains(where: { $0.key == activePlugin.key }) {
+      session?.usageBridge.invalidate(revoke: true)
+    }
+    let status: CatalogStatus = result.incomplete || checked.count != result.items.count ? .incomplete : .ready
+    if catalogStatus != status { catalogStatus = status }
+    if pluginPages != checked { pluginPages = checked }
+  }
 
   func updatePluginPages(_ value: String) {
     guard let data = value.data(using: .utf8),
           let pages = try? JSONDecoder().decode([NativePluginPage].self, from: data) else { return }
+    let checked = Self.validated(pages)
+    if checked != pluginPages { pluginPages = checked }
+  }
+
+  private static func validated(_ pages: [NativePluginPage]) -> [NativePluginPage] {
     var seen: Set<String> = []
-    let checked: [NativePluginPage] = pages.filter { page in
+    return pages.filter { page in
       let valid: Bool = page.key.hasPrefix("plugin-") && page.key.count > 7 && page.key.utf8.count <= 240
         && page.key.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || $0 == 45 || $0 == 95 }
         && !page.title.isEmpty && page.title.count <= 120 && !seen.contains(page.key)
       if valid { seen.insert(page.key) }
       return valid
     }
-    if checked != pluginPages { pluginPages = checked }
   }
 
   func containsPluginPage(_ key: String) -> Bool {
-    pluginPages.contains { $0.key == key }
+    catalogStatus != .unavailable && pluginPages.contains { $0.key == key }
   }
 
   func openPluginPage(_ key: String, model: NativeHostModel) {
@@ -89,10 +119,21 @@ final class NativePageControls: ObservableObject {
       model.setNotice("页面尚未就绪，请稍后再试。")
       return
     }
-    webView.magpieScript(Self.pluginClickScript, arguments: ["key":key]) { [weak self, weak model, weak webView] result in
-      guard self?.webView === webView, session.pageURL == target else { return }
-      if case .success(let value) = result, value as? Bool == true { return }
+    let document = session.documentID
+    let recover: () -> Void = { [weak self, weak webView, weak session] in
+      guard let self, let webView, let session, self.webView === webView,
+            session.documentID == document, session.pageURL == target else { return }
       session.refreshPluginPages(manual: true)
+    }
+    if session.pageIsRemote {
+      webView.magpieScript(Self.pluginClickScript, arguments: ["key":key]) { result in
+        if case .success(let value) = result, value as? Bool == true { return }
+        recover()
+      }
+    } else {
+      MagpieRefreshCatalog(webView, "return await window.magpieOpenPage(key)", ["key":key]) { value, error in
+        if error != nil || value as? Bool != true { recover() }
+      }
     }
   }
 
@@ -119,6 +160,8 @@ final class NativePageControls: ObservableObject {
     activeKey = nil
     instance = nil
     pluginPages = []
+    catalogStatus = .ready
+    canGoBack = false
   }
   weak var webView: WKWebView?
   @Published private(set) var current: NativePageCommand?
@@ -144,40 +187,13 @@ final class NativePageControls: ObservableObject {
     current = page
   }
 
-  private static var longProviderList: String {
-    #if DEBUG
-    let environment = ProcessInfo.processInfo.environment
-    if environment["MAGPIE_UI_TEST"] == "1", environment["MAGPIE_UI_LONG_PROVIDERS"] == "1" {
-      return """
-      const list = document.querySelector('#view-providers > #providers')
-      const sheet = document.getElementById('addSheet')
-      if (list && sheet) {
-        const populate = () => {
-          if (sheet.hidden || list.childElementCount) return
-          const rows = document.createDocumentFragment()
-          for (let i = 1; i <= 48; i++) {
-            const row = document.createElement('div')
-            row.className = 'row provider'
-            row.textContent = `列表供应商 ${i}`
-            rows.append(row)
-          }
-          list.append(rows)
-          list.hidden = false
-        }
-        const redraw = new MutationObserver(populate)
-        redraw.observe(list, {childList: true})
-        redraw.observe(sheet, {attributeFilter: ['hidden']})
-        populate()
-      }
-      """
-    }
-    #endif
-    return ""
-  }
-
   static let channel = "magpieDisplayedPage"
   static let pluginPagesChannel = "magpiePluginPages"
-  static let navigationScript: String = """
+  static let catalogChannel = "magpieCatalog"
+  static let navigationScript: String = navigation(remote: true)
+  static let localNavigationScript: String = navigation(remote: false)
+  private static func navigation(remote: Bool) -> String {
+    """
   (() => {
     if (!document.body?.matches('body.web.window')) return
     const pages = new Set([\(NativePageCommand.pages(isRemote: true).map { "'\($0.rawValue)'" }.joined(separator: ",")), 'settings'])
@@ -190,6 +206,10 @@ final class NativePageControls: ObservableObject {
       previous = page
       window.webkit.messageHandlers.\(channel).postMessage(page)
     }
+    const back = document.getElementById('navBack')
+    const reportBack = () => window.webkit.messageHandlers.\(channel).postMessage(back && !back.hidden && !back.disabled ? 'back-on' : 'back-off')
+    if (back) new MutationObserver(reportBack).observe(back, {attributeFilter: ['hidden','disabled']})
+    reportBack()
     const watch = main => observer.observe(main, {attributeFilter: ['hidden']})
     const observer = new MutationObserver(records => {
       let changed = false
@@ -218,7 +238,7 @@ final class NativePageControls: ObservableObject {
     })
     report()
     window.addEventListener('magpie-plugin-change', () => window.webkit.messageHandlers.\(pluginPagesChannel).postMessage('catalog-changed'))
-    const nav = document.querySelector('#nav')
+    const nav = \(remote ? "document.querySelector('#nav')" : "null")
     if (nav) {
       let sent
       const reportPages = () => {
@@ -237,9 +257,9 @@ final class NativePageControls: ObservableObject {
       window.addEventListener('magpie-plugin-index', () => { sent = undefined; reportPages() })
       reportPages()
     }
-    \(longProviderList)
   })()
   """
+  }
 
   static let shellScript: String = """
   (() => {
@@ -291,9 +311,11 @@ final class NativePageControls: ObservableObject {
         body.web.window #view-providers :is(.add-tools,.provider-discovery .actions) { min-width: 0; max-width: 100%; }
         body.web.window #addSheet .grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); }
         body.web.window #addSheet .grid:has(> .tile.two) { grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
+        body.web.window #view-providers > #pvHead,
         body.web.window #view-providers > .after-list {
           position: relative; inset: auto; z-index: auto; margin: 0;
         }
+        body.web.window #view-providers > #pvHead::before,
         body.web.window #view-providers > .after-list::before,
         body.web.window #view-plugins .pm-manual::before { content: none; }
         body.web.window #view-providers > .after-list { padding: 3px 4px; }
