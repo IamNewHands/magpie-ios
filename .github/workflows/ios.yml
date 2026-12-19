@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - "**"
+    tags:
+      - "v*"
   pull_request:
   workflow_dispatch:
     inputs:
@@ -187,6 +189,36 @@ jobs:
             build/Magpie-unsigned.ipa
             build/Magpie-unsigned.xcarchive
             build/logs
+
+  release:
+    name: Publish release IPA
+    needs: unsigned
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download unsigned IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: magpie-ios-unsigned
+          path: dist
+
+      - name: Publish IPA to GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ipa="dist/build/Magpie-unsigned.ipa"
+          test -f "$ipa"
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ipa" --clobber -R "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" "$ipa" -R "$GITHUB_REPOSITORY" --title "Magpie iOS $TAG" --generate-notes
+          fi
 
   signing_preflight:
     name: Check optional signing configuration
