@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDisplayName</key><string>Magpie</string>
+  <key>CFBundleName</key><string>Magpie</string>
+  <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
+  <key>CFBundleLocalizations</key><array><string>zh-Hans</string></array>
+  <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+  <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
+  <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+  <key>LSRequiresIPhoneOS</key><true/>
+  <key>BGTaskSchedulerPermittedIdentifiers</key>
+  <array><string>$(PRODUCT_BUNDLE_IDENTIFIER).gateway.*</string></array>
+  <key>UIBackgroundModes</key><array><string>processing</string><string>audio</string><string>location</string></array>
+  <key>NSLocationWhenInUseUsageDescription</key><string>Magpie 在本机服务运行时请求低精度定位权限，以便获得后台运行授权并尝试在锁屏后继续服务；坐标不保存或上传，可随时关闭。</string>
+  <key>NSLocationAlwaysAndWhenInUseUsageDescription</key><string>Magpie 在本机服务运行时持续请求低精度定位，以便尝试在锁屏后继续服务；坐标不保存或上传，可随时关闭。</string>
+  <key>NSLocationDefaultAccuracyReduced</key><true/>
+  <key>UILaunchScreen</key><dict><key>UIColorName</key><string>MagpieCanvas</string></dict>
+  <key>UIApplicationSceneManifest</key>
+  <dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
+  <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
+  <key>UISupportedInterfaceOrientations</key>
+  <array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+  <key>UISupportedInterfaceOrientations~ipad</key>
+  <array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Magpie 插件包</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>public.zip-archive</string><string>ai.usemagpie.plugin-bundle</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>Magpie 插件源码</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>public.script</string></array>
+    </dict>
+  </array>
+  <key>UTImportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>ai.usemagpie.plugin-bundle</string>
+      <key>UTTypeDescription</key><string>Magpie 插件包</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+      <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>bundle</string></array></dict>
+    </dict>
+  </array>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict><key>CFBundleURLName</key><string>ai.usemagpie.import</string><key>CFBundleURLSchemes</key><array><string>magpie</string></array></dict>
+    <dict><key>CFBundleURLName</key><string>ai.usemagpie.login</string><key>CFBundleURLSchemes</key><array><string>magpie-ios-login</string></array></dict>
+  </array>
+  <key>NSLocalNetworkUsageDescription</key><string>用于连接局域网 Magpie 实例，以及在你开启共享后，允许同一 Wi-Fi 或个人热点中的设备访问本机管理网页或 API 网关。</string>
+  <key>NSMicrophoneUsageDescription</key><string>仅在你选择录音时，用于语音转写或听写。</string>
+  <key>NSCameraUsageDescription</key><string>仅在你选择相机时，为网页或资源库条目拍摄图片。</string>
+  <key>NSPhotoLibraryUsageDescription</key><string>仅在你选择照片时，用于上传所选图片。</string>
+  <key>NSAppTransportSecurity</key>
+  <dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <key>UIFileSharingEnabled</key><true/>
+  <key>LSSupportsOpeningDocumentsInPlace</key><false/>
+</dict>
+</plist>

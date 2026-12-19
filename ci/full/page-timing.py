@@ -1,0 +1,64 @@
+import json
+import os
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+base: str = '5f2bc9f11be8e67866c1a7110d36a103fde41c83'
+root: Path = Path.cwd()
+device: str = sys.argv[1]
+output: Path = root / 'build/full/tests/page-timing.json'
+result: dict[str, Any] = {'baseline': base, 'revision': os.environ['GITHUB_SHA'], 'simulator': device, 'timing': 'XCUITest end-to-end seconds including taps, animations and accessibility waits', 'rss': 'peak sampled simulator Magpie process KiB, excludes WebContent'}
+assert os.environ.get('GITHUB_ACTIONS') == 'true'
+subprocess.run(['git', 'diff', '--exit-code', base, 'HEAD', '--', 'UPSTREAM_SHA'], check=True, stdout=subprocess.DEVNULL)
+result['core'] = 'Each revision uses its own pinned core'
+
+def sample(rev: str, independent: bool) -> dict[str, Any]:
+  with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as tmp:
+    work: Path = Path(tmp)
+    archive: Path = work / 'source.tar'
+    subprocess.run(['git', 'archive', '--output', str(archive), rev, 'Native', 'MagpieApp', 'MagpieShare', 'Tests', 'project-full.yml', 'CoreBridge'], check=True)
+    subprocess.run(['tar', '-xf', str(archive)], cwd=work, check=True)
+    (work / 'build/core').mkdir(parents=True)
+    if rev == 'HEAD':
+      shutil.copytree(root / 'build/core/MagpieCore.xcframework', work / 'build/core/MagpieCore.xcframework')
+    else:
+      env: dict[str,str] = dict(os.environ, UPSTREAM_DIR=str(root / 'build/upstream'))
+      subprocess.run(['bash', 'CoreBridge/build.sh', 'simulator'], cwd=work, env=env, check=True)
+      subprocess.run(['xcodebuild', '-create-xcframework', '-library', 'build/core/simulator/libMagpieCore.a', '-headers', 'build/core/include', '-output', 'build/core/MagpieCore.xcframework'], cwd=work, check=True)
+    shutil.copyfile(root / 'ci/full/PageTiming.swift', work / 'Tests/UI/PageTiming.swift')
+    gen: Path = Path(os.environ['RUNNER_TEMP']) / 'magpie-full-xcodegen/.build/release/xcodegen'
+    subprocess.run([str(gen), 'generate', '--spec', 'project-full.yml'], cwd=work, check=True)
+    cmd: list[str] = ['xcodebuild', 'test', '-project', 'MagpieFull.xcodeproj', '-scheme', 'MagpieFull', '-destination', f'platform=iOS Simulator,id={device}', '-configuration', 'Debug', '-derivedDataPath', 'Derived', '-parallel-testing-enabled', 'NO', '-only-testing:MagpieUITests/PageTiming/testPageTiming', 'CODE_SIGNING_ALLOWED=NO', 'CODE_SIGNING_REQUIRED=NO']
+    log: Path = work / 'timing.log'
+    rss: list[int] = []
+    with log.open('wb') as stream:
+      proc: subprocess.Popen = subprocess.Popen(cmd, cwd=work, stdout=stream, stderr=subprocess.STDOUT)
+      while proc.poll() is None:
+        try:
+          proc.wait(timeout=0.5)
+        except subprocess.TimeoutExpired:
+          rows: str = subprocess.check_output(['ps', '-axo', 'rss=,comm='], text=True)
+          rss.extend(int(m) for m in re.findall(r'^ *([0-9]+) +.*?/Magpie\.app/Magpie$', rows, re.M))
+    text: str = log.read_text(errors='replace')
+    line: re.Match | None = re.search(r'MAGPIE_TIMING (\{[^\n]*\})', text)
+    if proc.returncode or not line:
+      print('\n'.join([s[:400] for s in text.splitlines() if 'error:' in s][-8:]))
+      raise RuntimeError(f'No valid timing for {rev}')
+    stats: dict[str, Any] = json.loads(line[1])
+    assert stats['independent'] is independent and len(stats['open']) == len(stats['return']) == 4
+    stats['warm_open_median'] = statistics.median(stats['open'][1:])
+    stats['warm_return_median'] = statistics.median(stats['return'][1:])
+    stats['peak_rss_kib'] = max(rss, default=None)
+    stats['rss_samples'] = len(rss)
+    return stats
+
+for label, revision, modern in [('before', base, True), ('after', 'HEAD', True)]:
+  result[label] = sample(revision, modern)
+  output.write_text(json.dumps(result, indent=2))
+  print(label, result[label], flush=True)
